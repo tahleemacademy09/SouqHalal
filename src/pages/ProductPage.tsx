@@ -39,7 +39,7 @@ export default function ProductPage() {
       const { data, error } = await supabase
         .from('products')
         .select(
-          `*, seller_profiles!inner(business_name, slug, verification_status, city, whatsapp_number), categories!inner(name, slug, icon_emoji), product_images(*)`
+          `*, seller_profiles!inner(business_name, slug, verification_status, city, whatsapp_number), categories!products_category_id_fkey(name, slug, icon_emoji), product_images(*)`
         )
         .eq('slug', slug)
         .eq('status', 'active')

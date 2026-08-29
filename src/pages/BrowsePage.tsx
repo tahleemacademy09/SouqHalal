@@ -44,7 +44,7 @@ export default function BrowsePage() {
       let query = supabase
         .from('products')
         .select(
-          `*, seller_profiles!inner(business_name, slug, verification_status, city), categories!inner(name, slug, icon_emoji), product_images(*)`
+          `*, seller_profiles!inner(business_name, slug, verification_status, city), categories!products_category_id_fkey(name, slug, icon_emoji), product_images(*)`
         )
         .eq('status', 'active')
         .order('created_at', { ascending: false })
