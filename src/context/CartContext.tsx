@@ -23,52 +23,79 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(false)
 
   async function fetchCart() {
-    if (!user) { setItems([]); return }
+    if (!user) { setItems([]); setLoading(false); return }
     setLoading(true)
-    const { data } = await supabase
-      .from('cart_items')
-      .select(`*, products(*, product_images(*)), product_variants(*)`)
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-    setItems((data as CartItemWithProduct[]) ?? [])
-    setLoading(false)
-  }
-
-  useEffect(() => { fetchCart() }, [user])
-
-  async function addItem(productId: string, variantId?: string, qty = 1) {
-    if (!user) return
-    const existing = items.find(i => i.product_id === productId && i.variant_id === (variantId ?? null))
-    if (existing) {
-      await updateQty(existing.id, existing.quantity + qty)
-    } else {
-      await supabase.from('cart_items').insert({
-        user_id: user.id, product_id: productId,
-        variant_id: variantId ?? null, quantity: qty,
-      })
-      await fetchCart()
+    try {
+      const { data, error } = await supabase
+        .from('cart_items')
+        .select(`*, products(*, product_images(*)), product_variants(*)`)
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+      if (error) throw error
+      setItems((data as CartItemWithProduct[]) ?? [])
+    } finally {
+      setLoading(false)
     }
   }
 
+  useEffect(() => { void fetchCart() }, [user?.id])
+
+  async function addItem(productId: string, variantId?: string, qty = 1) {
+    if (!user) throw new Error('Please sign in before adding items to your cart.')
+    if (!Number.isInteger(qty) || qty < 1) throw new Error('Choose a valid quantity.')
+
+    const existing = items.find(i => i.product_id === productId && i.variant_id === (variantId ?? null))
+    const nextQty = (existing?.quantity ?? 0) + qty
+    const available = existing
+      ? (existing.product_variants?.quantity ?? existing.products?.quantity ?? 0)
+      : undefined
+    if (available !== undefined && nextQty > available) throw new Error('There is not enough stock for that quantity.')
+
+    if (existing) {
+      const { error } = await supabase.from('cart_items').update({ quantity: nextQty }).eq('id', existing.id).eq('user_id', user.id)
+      if (error) throw error
+    } else {
+      const { error } = await supabase.from('cart_items').insert({
+        user_id: user.id, product_id: productId,
+        variant_id: variantId ?? null, quantity: qty,
+      })
+      if (error) throw error
+    }
+    await fetchCart()
+  }
+
   async function removeItem(itemId: string) {
-    await supabase.from('cart_items').delete().eq('id', itemId)
+    if (!user) return
+    const { error } = await supabase.from('cart_items').delete().eq('id', itemId).eq('user_id', user.id)
+    if (error) throw error
     setItems(prev => prev.filter(i => i.id !== itemId))
   }
 
   async function updateQty(itemId: string, qty: number) {
     if (qty <= 0) { await removeItem(itemId); return }
-    await supabase.from('cart_items').update({ quantity: qty }).eq('id', itemId)
+    if (!Number.isInteger(qty)) throw new Error('Choose a whole-number quantity.')
+    const item = items.find(i => i.id === itemId)
+    if (!item) throw new Error('This cart item is no longer available.')
+    const available = item.product_variants?.quantity ?? item.products?.quantity ?? 0
+    if (qty > available) throw new Error('There is not enough stock for that quantity.')
+    if (!user) return
+    const { error } = await supabase.from('cart_items').update({ quantity: qty }).eq('id', itemId).eq('user_id', user.id)
+    if (error) throw error
     setItems(prev => prev.map(i => i.id === itemId ? { ...i, quantity: qty } : i))
   }
 
   async function clearCart() {
     if (!user) return
-    await supabase.from('cart_items').delete().eq('user_id', user.id)
+    const { error } = await supabase.from('cart_items').delete().eq('user_id', user.id)
+    if (error) throw error
     setItems([])
   }
 
-  const count = items.reduce((s, i) => s + i.quantity, 0)
-  const total = items.reduce((s, i) => s + (i.products?.price ?? 0) * i.quantity, 0)
+  const count = items.reduce((sum, item) => sum + item.quantity, 0)
+  const total = items.reduce((sum, item) => {
+    const unitPrice = (item.products?.price ?? 0) + (item.product_variants?.price_delta ?? 0)
+    return sum + unitPrice * item.quantity
+  }, 0)
 
   return (
     <CartContext.Provider value={{ items, count, total, loading, addItem, removeItem, updateQty, clearCart, refresh: fetchCart }}>
