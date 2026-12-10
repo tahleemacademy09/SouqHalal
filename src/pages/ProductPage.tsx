@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/context/AuthContext'
 import { useCart } from '@/context/CartContext'
 import type { ProductWithSeller } from '@/types/database'
+import toast from 'react-hot-toast'
 
 function formatPrice(price: number, currency: string) {
   return new Intl.NumberFormat('en-NG', {
@@ -56,12 +57,6 @@ export default function ProductPage() {
       setProduct(data as unknown as ProductWithSeller)
       setLoading(false)
 
-      // Fire-and-forget view count increment; not critical if it fails
-      supabase
-        .from('products')
-        .update({ views_count: (data.views_count ?? 0) + 1 })
-        .eq('id', data.id)
-        .then(() => {})
     }
 
     load()
@@ -81,15 +76,20 @@ export default function ProductPage() {
 
   async function handleAddToCart() {
     if (!user) {
-      navigate('/login')
+      navigate('/auth/login?redirect=/cart')
       return
     }
     if (!product) return
     setAddingToCart(true)
-    await addItem(product.id)
-    setAddingToCart(false)
-    setAddedMessage(true)
-    setTimeout(() => setAddedMessage(false), 2000)
+    try {
+      await addItem(product.id)
+      setAddedMessage(true)
+      window.setTimeout(() => setAddedMessage(false), 2000)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not add this item to your cart.')
+    } finally {
+      setAddingToCart(false)
+    }
   }
 
   async function handleToggleWishlist() {
@@ -100,10 +100,12 @@ export default function ProductPage() {
     if (!product) return
 
     if (isWishlisted) {
-      await supabase.from('wishlists').delete().eq('user_id', user.id).eq('product_id', product.id)
+      const { error } = await supabase.from('wishlists').delete().eq('user_id', user.id).eq('product_id', product.id)
+      if (error) { toast.error(error.message); return }
       setIsWishlisted(false)
     } else {
-      await supabase.from('wishlists').insert({ user_id: user.id, product_id: product.id })
+      const { error } = await supabase.from('wishlists').insert({ user_id: user.id, product_id: product.id })
+      if (error) { toast.error(error.message); return }
       setIsWishlisted(true)
     }
   }
